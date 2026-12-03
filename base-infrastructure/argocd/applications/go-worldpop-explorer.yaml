@@ -1,0 +1,92 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: go-worldpop-explorer
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    # Generic "raw" chart: let us define plain Kubernetes resources inline,
+    # same pattern used for the cert-manager ClusterIssuer and iamap.
+    repoURL: ghcr.io/toggle-corp/helm-charts
+    chart: raw
+    targetRevision: v0.1.0
+    helm:
+      valuesObject:
+        resources:
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: go-worldpop-explorer
+              namespace: go-worldpop-explorer
+            spec:
+              replicas: 1
+              selector:
+                matchLabels:
+                  app: go-worldpop-explorer
+              template:
+                metadata:
+                  labels:
+                    app: go-worldpop-explorer
+                spec:
+                  containers:
+                    - name: go-worldpop-explorer
+                      # Built from apps/go-worldpop-explorer/Dockerfile via:
+                      # az acr build --registry IfrcgoPlaygroundContainerRegistry --image go-worldpop-explorer:latest apps/go-worldpop-explorer/
+                      image: ifrcgoplaygroundcontainerregistry.azurecr.io/go-worldpop-explorer:latest
+                      ports:
+                        - containerPort: 8765
+                      # No PersistentVolumeClaim: downloaded WorldPop rasters and the
+                      # box-result cache live in the container's ephemeral filesystem
+                      # and are lost (re-downloaded/recomputed) on every pod restart.
+                      resources:
+                        requests:
+                          cpu: 100m
+                          memory: 256Mi
+                        limits:
+                          cpu: "1"
+                          memory: 1Gi
+
+          - apiVersion: v1
+            kind: Service
+            metadata:
+              name: go-worldpop-explorer
+              namespace: go-worldpop-explorer
+            spec:
+              selector:
+                app: go-worldpop-explorer
+              ports:
+                - port: 8765
+                  targetPort: 8765
+
+          - apiVersion: traefik.io/v1alpha1
+            kind: IngressRoute
+            metadata:
+              name: go-worldpop-explorer
+              namespace: go-worldpop-explorer
+            spec:
+              entryPoints:
+                - websecure
+              routes:
+                - match: Host(`go-worldpop-explorer.ifrc.org`)
+                  kind: Rule
+                  services:
+                    - name: go-worldpop-explorer
+                      port: 8765
+              tls:
+                # Reuses the *.ifrc.org wildcard cert, copied into this namespace
+                # as a plain TLS secret (same "quick/manual" approach as iamap's
+                # iamap-helm-secret-cert) -- see deployment notes, not managed by
+                # cert-manager here.
+                secretName: go-worldpop-explorer-helm-secret-cert
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: go-worldpop-explorer
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
