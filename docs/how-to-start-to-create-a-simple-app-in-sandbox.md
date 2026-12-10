@@ -23,6 +23,18 @@ COPY site/ /usr/share/nginx/html/
 EXPOSE 80
 ```
 
+If the app's source already lives in its own GitHub repo, you don't have to vendor
+(copy) that whole codebase into this one. See
+[apps/semiautomateddisasterbriefs](../apps/semiautomateddisasterbriefs) for an
+example: its `Dockerfile` does a multi-stage build that `git clone`s
+[noahsc0tt/COMP0016_2025_Team22_SemiAutomatedDisasterBriefs](https://github.com/noahsc0tt/COMP0016_2025_Team22_SemiAutomatedDisasterBriefs)
+directly, builds it with `npm`, and serves the resulting `dist/` output with nginx
+— so only a small `Dockerfile` + `nginx.conf` live under `apps/<name>/` here, while
+the app's actual source stays in (and stays in sync with) its upstream repo. This
+is a perfectly valid way to "create a simple app in sandbox" when you don't own or
+don't want to duplicate the app's code; the rest of this walkthrough (ArgoCD
+manifest, DNS, TLS, etc.) is unchanged.
+
 ## 2. Build and push the image
 
 The sandbox has an Azure Container Registry. Build straight from source — no local
