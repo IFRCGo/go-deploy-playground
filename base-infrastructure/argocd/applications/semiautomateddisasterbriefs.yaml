@@ -1,0 +1,78 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: semiautomateddisasterbriefs
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    # Generic "raw" chart: let us define plain Kubernetes resources inline,
+    # same pattern used for the cert-manager ClusterIssuer and iamap.
+    repoURL: ghcr.io/toggle-corp/helm-charts
+    chart: raw
+    targetRevision: v0.1.0
+    helm:
+      valuesObject:
+        resources:
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: semiautomateddisasterbriefs
+              namespace: semiautomateddisasterbriefs
+            spec:
+              replicas: 1
+              selector:
+                matchLabels:
+                  app: semiautomateddisasterbriefs
+              template:
+                metadata:
+                  labels:
+                    app: semiautomateddisasterbriefs
+                spec:
+                  containers:
+                    - name: nginx
+                      # Built from apps/semiautomateddisasterbriefs/Dockerfile via:
+                      # az acr build --registry IfrcgoPlaygroundContainerRegistry --image semiautomateddisasterbriefs:latest apps/semiautomateddisasterbriefs/
+                      image: ifrcgoplaygroundcontainerregistry.azurecr.io/semiautomateddisasterbriefs:latest
+                      ports:
+                        - containerPort: 80
+
+          - apiVersion: v1
+            kind: Service
+            metadata:
+              name: semiautomateddisasterbriefs
+              namespace: semiautomateddisasterbriefs
+            spec:
+              selector:
+                app: semiautomateddisasterbriefs
+              ports:
+                - port: 80
+                  targetPort: 80
+
+          - apiVersion: traefik.io/v1alpha1
+            kind: IngressRoute
+            metadata:
+              name: semiautomateddisasterbriefs
+              namespace: semiautomateddisasterbriefs
+            spec:
+              entryPoints:
+                - websecure
+              routes:
+                - match: Host(`semiautomateddisasterbriefs.ifrc.org`)
+                  kind: Rule
+                  services:
+                    - name: semiautomateddisasterbriefs
+                      port: 80
+              tls:
+                secretName: semiautomateddisasterbriefs-helm-secret-cert
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: semiautomateddisasterbriefs
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
