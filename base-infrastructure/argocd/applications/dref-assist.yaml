@@ -1,0 +1,137 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: dref-assist
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    # Generic "raw" chart: let us define plain Kubernetes resources inline,
+    # same pattern used for the cert-manager ClusterIssuer and iamap.
+    repoURL: ghcr.io/toggle-corp/helm-charts
+    chart: raw
+    targetRevision: v0.1.0
+    helm:
+      valuesObject:
+        resources:
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: dref-assist-backend
+              namespace: dref-assist
+            spec:
+              replicas: 1
+              selector:
+                matchLabels:
+                  app: dref-assist-backend
+              template:
+                metadata:
+                  labels:
+                    app: dref-assist-backend
+                spec:
+                  containers:
+                    - name: backend
+                      # Built from apps/dref-assist/backend/Dockerfile via:
+                      # az acr build --registry IfrcgoPlaygroundContainerRegistry --image dref-assist-backend:latest apps/dref-assist/backend/
+                      image: ifrcgoplaygroundcontainerregistry.azurecr.io/dref-assist-backend:latest
+                      ports:
+                        - containerPort: 8000
+                      # AZURE_OPENAI_* keys come from a Secret created by hand (never
+                      # committed to git) - see the "Secrets" note in docs, e.g.:
+                      #   kubectl create secret generic dref-assist-backend-secrets \
+                      #     -n dref-assist --from-env-file=backend/.env
+                      envFrom:
+                        - secretRef:
+                            name: dref-assist-backend-secrets
+                      resources:
+                        requests:
+                          cpu: 100m
+                          memory: 256Mi
+                        limits:
+                          cpu: "1"
+                          memory: 1Gi
+
+          - apiVersion: v1
+            kind: Service
+            metadata:
+              name: dref-assist-backend
+              namespace: dref-assist
+            spec:
+              selector:
+                app: dref-assist-backend
+              ports:
+                - port: 8000
+                  targetPort: 8000
+
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: dref-assist-frontend
+              namespace: dref-assist
+            spec:
+              replicas: 1
+              selector:
+                matchLabels:
+                  app: dref-assist-frontend
+              template:
+                metadata:
+                  labels:
+                    app: dref-assist-frontend
+                spec:
+                  containers:
+                    - name: nginx
+                      # Built from apps/dref-assist/frontend/Dockerfile via:
+                      # az acr build --registry IfrcgoPlaygroundContainerRegistry --image dref-assist-frontend:latest apps/dref-assist/frontend/
+                      image: ifrcgoplaygroundcontainerregistry.azurecr.io/dref-assist-frontend:latest
+                      ports:
+                        - containerPort: 80
+
+          - apiVersion: v1
+            kind: Service
+            metadata:
+              name: dref-assist-frontend
+              namespace: dref-assist
+            spec:
+              selector:
+                app: dref-assist-frontend
+              ports:
+                - port: 80
+                  targetPort: 80
+
+          - apiVersion: traefik.io/v1alpha1
+            kind: IngressRoute
+            metadata:
+              name: dref-assist
+              namespace: dref-assist
+            spec:
+              entryPoints:
+                - websecure
+              routes:
+                # SPA calls relative `/api/...` paths (see prototypefrontend's
+                # vite dev proxy); route those straight to the backend Service
+                # and everything else to the frontend's static build.
+                - match: Host(`dref-assist.ifrc.org`) && PathPrefix(`/api`)
+                  kind: Rule
+                  priority: 10
+                  services:
+                    - name: dref-assist-backend
+                      port: 8000
+                - match: Host(`dref-assist.ifrc.org`)
+                  kind: Rule
+                  priority: 1
+                  services:
+                    - name: dref-assist-frontend
+                      port: 80
+              tls:
+                secretName: dref-assist-helm-secret-cert
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: dref-assist
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
